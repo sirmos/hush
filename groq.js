@@ -9,7 +9,9 @@ import { parseDecision } from './brain.js';
 import { pcm16ToWav } from './audio.js';
 
 const BASE = 'https://api.groq.com/openai/v1';
-const LLM_MODELS = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant'];
+// Best first. These are the chat models this key can actually use (checked via GET /models).
+// qwen is a Groq "preview" model that may be withdrawn, so it goes last.
+const LLM_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
 const STT_MODELS = ['whisper-large-v3-turbo', 'whisper-large-v3'];
 
 const list = (s) => (s || '').split(',').map((x) => x.trim()).filter(Boolean);

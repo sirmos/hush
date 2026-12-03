@@ -168,4 +168,28 @@ console.log('PASS mu-law encode/decode round trip');
   }
 }
 
+// 6) Whisper text is cleaned for speech, and the summary does not call a refusal a promise
+{
+  const { cleanWhisper, Coach } = await import('./brain.js');
+  assert.equal(cleanWhisper('Ask for the 30‑day **policy** in "writing"'), 'Ask for the 30-day policy in writing');
+
+  const llm = async () => ({
+    whisper: null,
+    reason: '',
+    facts: [
+      { type: 'refusal', value: 'no refund after thirty days' },
+      { type: 'commitment', value: 'refund within five days' },
+      { type: 'amount', value: '49 dollars' },
+      { type: 'reference_number', value: '48213' },
+    ],
+  });
+  const c = new Coach({ goal: 'g', llm });
+  await c.onTurn({ speaker: 'rep', text: 'x' });
+  const s = c.summary();
+  assert.match(s, /Promised: refund within five days/);
+  assert.match(s, /Refused: no refund after thirty days/);
+  assert.doesNotMatch(s, /Promised:[^.]*thirty/);
+  console.log('PASS whisper cleaning and summary wording');
+}
+
 console.log('\nAll offline checks passed.');

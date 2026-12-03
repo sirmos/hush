@@ -34,8 +34,11 @@ for (const turn of script) {
   clock += turn.dt;
   const label = `[${String(clock).padStart(3)}s] ${turn.speaker.toUpperCase().padEnd(4)}`;
   console.log(`${label} ${turn.text}`);
+  const t0 = Date.now();
   const out = await coach.onTurn(turn);
-  if (out?.whisper) console.log(`        >>> WHISPER: ${out.whisper}   (${out.reason})`);
-  else if (out?.skipped) console.log(`        (suppressed: ${out.skipped})`);
+  const ms = Date.now() - t0; // how long the brain took to decide
+  if (out?.whisper) console.log(`        >>> WHISPER: ${out.whisper}   (${out.reason})   [brain ${ms} ms]`);
+  else if (out?.skipped) console.log(`        (suppressed: ${out.skipped})   [brain ${ms} ms]`);
+  else if (out) console.log(`        (stayed silent)   [brain ${ms} ms]`);
 }
 console.log('\nSMS summary:\n' + coach.summary());

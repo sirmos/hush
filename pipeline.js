@@ -31,9 +31,11 @@ export class CallPipeline {
     // handle turns strictly one at a time, in order
     this.queue = this.queue
       .then(async () => {
+        const t0 = Date.now();
         const out = await this.coach.onTurn({ speaker: role, text });
+        const ms = Date.now() - t0; // how long the brain took to decide
         if (out?.whisper) {
-          this.log(`  >>> WHISPER: ${out.whisper}  (${out.reason})`);
+          this.log(`  >>> WHISPER: ${out.whisper}  (${out.reason}) [brain ${ms} ms]`);
           await this.onWhisper(out.whisper);
         } else if (out?.skipped) {
           this.log(`  (whisper suppressed: ${out.skipped})`);
