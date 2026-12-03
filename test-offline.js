@@ -80,4 +80,92 @@ console.log('PASS mu-law encode/decode round trip');
   console.log('PASS pipeline: 2 whispers, summary =', summary);
 }
 
+// 4) Groq adapters, with fetch faked (checks URLs, auth, request shape, parsing; not the real service)
+{
+  const { groqLlm, groqTranscribe } = await import('./groq.js');
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (String(url).endsWith('/chat/completions')) {
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: 'Sure! {"whisper":"Ask for a supervisor.","reason":"refusal","facts":[]}' } }] }),
+        { status: 200 },
+      );
+    }
+    return new Response(JSON.stringify({ text: calls.length > 2 ? 'Thank you.' : ' Hello there. ' }), { status: 200 });
+  };
+  try {
+    const d = await groqLlm({ apiKey: 'k', model: 'm' })({ system: 'S', transcript: 'REP: no' });
+    assert.equal(d.whisper, 'Ask for a supervisor.');
+    assert.equal(calls[0].url, 'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(calls[0].init.headers.authorization, 'Bearer k');
+    assert.equal(JSON.parse(calls[0].init.body).messages[0].role, 'system');
+
+    const t = groqTranscribe({ apiKey: 'k' });
+    assert.equal(await t(tone(500)), 'Hello there.');
+    assert.equal(calls[1].url, 'https://api.groq.com/openai/v1/audio/transcriptions');
+    assert.equal(calls[1].init.body.get('model'), 'whisper-large-v3-turbo');
+    assert.equal(calls[1].init.body.get('file').type, 'audio/wav');
+    assert.equal(await t(tone(500)), '', 'junk "Thank you." should be dropped');
+    console.log('PASS Groq adapters (request shape, JSON parsing, junk filter)');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// 5) Fallback behaviour: dead / rate-limited / garbage / slow models are skipped automatically
+{
+  const { groqLlm, groqTranscribe } = await import('./groq.js');
+  const { llmWithFallback } = await import('./fallback.js');
+  const real = globalThis.fetch;
+  const seen = [];
+  const good = JSON.stringify({ choices: [{ message: { content: '{"whisper":"Ask for a supervisor.","reason":"r","facts":[]}' } }] });
+  globalThis.fetch = async (_url, init) => {
+    const model = typeof init.body === 'string' ? JSON.parse(init.body).model : init.body.get('model');
+    seen.push(model);
+    if (model === 'm-429') return new Response('rate limited', { status: 429, headers: { 'retry-after': '2' } });
+    if (model === 'm-404') return new Response('model not found', { status: 404 });
+    if (model === 'm-garbage') return new Response(JSON.stringify({ choices: [{ message: { content: 'no json here' } }] }), { status: 200 });
+    if (model === 'm-slow')
+      return new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+    if (model === 'm-good') return new Response(good, { status: 200 });
+    if (model === 'w-bad') return new Response('boom', { status: 503 });
+    if (model === 'w-ok') return new Response(JSON.stringify({ text: 'Hello again.' }), { status: 200 });
+    throw new Error('unexpected model ' + model);
+  };
+  const quiet = () => {};
+  const req = { system: 'S', transcript: 'REP: no' };
+  try {
+    const llm = groqLlm({ apiKey: 'k', models: ['m-429', 'm-404', 'm-garbage', 'm-slow', 'm-good'], timeoutMs: 60, budgetMs: 2000, log: quiet });
+    const d = await llm(req);
+    assert.equal(d.whisper, 'Ask for a supervisor.');
+    assert.deepEqual(seen, ['m-429', 'm-404', 'm-garbage', 'm-slow', 'm-good']);
+
+    seen.length = 0;
+    await llm(req); // second request: the four bad models are cooling down and get skipped
+    assert.deepEqual(seen, ['m-good']);
+
+    await assert.rejects(() => groqLlm({ apiKey: 'k', models: ['m-404'], log: quiet })(req), /all groq-llm models failed/);
+
+    seen.length = 0;
+    const text = await groqTranscribe({ apiKey: 'k', models: ['w-bad', 'w-ok'], log: quiet })(tone(500));
+    assert.equal(text, 'Hello again.');
+    assert.deepEqual(seen, ['w-bad', 'w-ok']);
+
+    const tiers = llmWithFallback(
+      [
+        { name: 'a', llm: async () => { throw new Error('down'); } },
+        { name: 'b', llm: async () => ({ whisper: 'x' }) },
+      ],
+      { log: quiet },
+    );
+    assert.equal((await tiers(req)).whisper, 'x');
+    await assert.rejects(() => llmWithFallback([{ name: 'a', llm: async () => { throw new Error('down'); } }], { log: quiet })(req), /all llm tiers failed/);
+    console.log('PASS fallback: 429/404/garbage/timeout skipped in order, cooldown skips dead models, STT and provider tiers fall through');
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
 console.log('\nAll offline checks passed.');

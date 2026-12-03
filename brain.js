@@ -19,6 +19,12 @@ Reply with ONLY JSON:
 {"whisper": string|null, "reason": string, "facts": [{"type":"reference_number|commitment|deadline|name|amount","value":string}]}`;
 
 export class Coach {
+  /**
+   * @param {object} cfg
+   * @param {string} cfg.goal  what the user wants from this call
+   * @param {Function} cfg.llm async ({system, transcript}) => {whisper, reason, facts}
+   * @param {Function} [cfg.now] clock (injectable for tests)
+   */
   constructor({ goal, llm, now = Date.now, opts = {} }) {
     this.goal = goal;
     this.llm = llm;
@@ -30,7 +36,8 @@ export class Coach {
     this.lastWhisperAt = -Infinity;
   }
 
-  /** Call once per completed utterance. speaker is 'user' or 'rep'. */
+  /** Call once per completed utterance. speaker is 'user' or 'rep'.
+   *  Returns {whisper, reason, skipped?} for rep turns, null for user turns. */
   async onTurn({ speaker, text }) {
     this.turns.push({ speaker, text });
     if (speaker !== 'rep') return null;
@@ -96,7 +103,7 @@ export class Coach {
 
 // ---------- LLM adapters ----------
 
-function parseDecision(text) {
+export function parseDecision(text) {
   const a = text.indexOf('{');
   const b = text.lastIndexOf('}');
   if (a < 0 || b < a) return { whisper: null, reason: 'unparseable', facts: [] };
@@ -107,7 +114,7 @@ function parseDecision(text) {
   }
 }
 
-/** Real model via the Anthropic Messages API. Use a fast model. */
+/** Real model via the Anthropic Messages API. Pick a fast model: whispers must land in ~1-2s. */
 export function anthropicLlm({
   apiKey = process.env.ANTHROPIC_API_KEY,
   model = process.env.HUSH_MODEL || 'claude-haiku-5-5',
@@ -127,6 +134,7 @@ export function anthropicLlm({
         system,
         messages: [{ role: 'user', content: transcript }],
       }),
+      signal: AbortSignal.timeout(6000), // a whisper that late is useless
     });
     if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
     const data = await res.json();

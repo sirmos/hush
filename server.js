@@ -3,9 +3,11 @@ import express from 'express';
 import http from 'http';
 import { WebSocketServer } from 'ws';
 import twilio from 'twilio';
-import { anthropicLlm, mockLlm } from './brain.js';
 import { CallPipeline } from './pipeline.js';
 import { DeepgramLiveStt } from './deepgram.js';
+import { LocalTurnStt } from './stt.js';
+import { groqTranscribe } from './groq.js';
+import { pickLlm } from './providers.js';
 
 const {
   TWILIO_ACCOUNT_SID,
@@ -158,12 +160,20 @@ app.post('/whisper', async (req, res) => {
 // ---- the brain: one pipeline per call ----
 function getPipeline(room) {
   if (pipelines.has(room)) return pipelines.get(room);
-  const llm = process.env.ANTHROPIC_API_KEY ? anthropicLlm() : mockLlm();
-  console.log(`pipeline for ${room}: llm=${process.env.ANTHROPIC_API_KEY ? 'anthropic' : 'MOCK'}`);
+  // Brain: Groq model chain, then Anthropic if that key exists, else the rule-based mock.
+  const { llm, name: llmName } = pickLlm();
+
+  // Ears: Deepgram streaming if DEEPGRAM_API_KEY, else Groq Whisper per finished turn.
+  const useDeepgram = Boolean(process.env.DEEPGRAM_API_KEY);
+  if (!useDeepgram && !process.env.GROQ_API_KEY) console.error('No DEEPGRAM_API_KEY or GROQ_API_KEY: speech-to-text will fail');
+  const transcribe = !useDeepgram && process.env.GROQ_API_KEY ? groqTranscribe() : null;
+  console.log(`pipeline for ${room}: llm=${llmName} stt=${useDeepgram ? 'deepgram' : transcribe ? 'groq-whisper' : 'NONE'}`);
+
   const p = new CallPipeline({
     goal: HUSH_GOAL,
     llm,
-    makeStt: ({ role, onUtterance }) => new DeepgramLiveStt({ onUtterance }),
+    makeStt: ({ role, onUtterance }) =>
+      useDeepgram ? new DeepgramLiveStt({ onUtterance }) : new LocalTurnStt({ transcribe, onUtterance }),
     onWhisper: (text) => whisper(room, text).catch((e) => console.error('whisper failed:', e.message)),
   });
   pipelines.set(room, p);

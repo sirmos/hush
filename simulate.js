@@ -1,11 +1,14 @@
 // Run a scripted fake call through the brain. No phone, no Twilio.
 //   node simulate.js          -> rule-based mock (no API key needed)
-//   node simulate.js --live   -> real model (needs ANTHROPIC_API_KEY in .env)
+//   node simulate.js --live   -> real model (needs ANTHROPIC_API_KEY)
 import 'dotenv/config';
-import { Coach, anthropicLlm, mockLlm } from './brain.js';
+import { Coach, mockLlm } from './brain.js';
+import { pickLlm } from './providers.js';
 
 const live = process.argv.includes('--live');
-const llm = live ? anthropicLlm() : mockLlm();
+let llm = mockLlm();
+let llmName = 'mock rules';
+if (live) ({ llm, name: llmName } = pickLlm());
 
 // dt = seconds since the previous turn, so we can test the whisper rate limit
 const script = [
@@ -26,7 +29,7 @@ const coach = new Coach({
   now: () => clock * 1000,
 });
 
-console.log(`mode: ${live ? 'LIVE model' : 'mock rules'}\n`);
+console.log(`mode: ${live ? `LIVE (${llmName})` : 'mock rules'}\n`);
 for (const turn of script) {
   clock += turn.dt;
   const label = `[${String(clock).padStart(3)}s] ${turn.speaker.toUpperCase().padEnd(4)}`;
